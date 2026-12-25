@@ -24,3 +24,6 @@ __pycache__/
 
 # Load-test learners carry signed tokens; never commit them.
 scripts/load/users.json
+
+# Course builder run state
+services/ai_service/.course_runs/
