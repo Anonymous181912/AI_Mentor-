@@ -99,3 +99,37 @@ def test_empty_pdf(tmp_path):
     result = extract_chapters(str(path))
     assert result["status"] == "empty_pdf"
     assert result["chapters"] == []
+
+
+def test_empty_page_in_middle(tmp_path):
+    # One blank page between text pages: not scanned, chapters still split,
+    # and the blank page stays inside the chapter it belongs to.
+    pdf = make_pdf(tmp_path / "gap.pdf", [
+        f"Chapter 1 Start\n{FILLER}", "",
+        f"Chapter 2 Next\n{FILLER}", FILLER,
+    ])
+    result = extract_chapters(pdf)
+    assert result["status"] == "ok"
+    assert result["source"] == "headings"
+    assert [(c["title"], c["start_page"], c["end_page"]) for c in result["chapters"]] == [
+        ("Chapter 1 Start", 1, 2), ("Chapter 2 Next", 3, 4),
+    ]
+
+
+def test_heading_regex_edge_cases(tmp_path):
+    # UNIT / roman numerals / Module with colon are headings;
+    # normal sentences mentioning "chapter" are not (no false positives).
+    pdf = make_pdf(tmp_path / "edge.pdf", [
+        f"UNIT 3 Networks\n{FILLER}",
+        f"This chapter 5 explains routing in detail.\n{FILLER}",
+        f"CHAPTER IV Signals\n{FILLER}",
+        f"Chapter and verse are different things.\n{FILLER}",
+        f"Module 2: APIs\n{FILLER}",
+    ])
+    result = extract_chapters(pdf)
+    assert result["source"] == "headings"
+    assert [(c["title"], c["start_page"], c["end_page"]) for c in result["chapters"]] == [
+        ("UNIT 3 Networks", 1, 2),
+        ("CHAPTER IV Signals", 3, 4),
+        ("Module 2: APIs", 5, 5),
+    ]
