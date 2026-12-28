@@ -1,11 +1,12 @@
 """Score the quiz prompt against the golden set (Phase 1 stand-in for fine-tuning).
 
 Run from services/ai_service:
-    python scripts/score_quiz_prompt.py            # mock provider, free, checks the contract
-    python scripts/score_quiz_prompt.py --live     # uses AI_PROVIDER_MODE (gemini or groq) + key
+    python scripts/score_quiz_prompt.py                       # mock provider, free, checks the contract
+    python scripts/score_quiz_prompt.py --live                # uses AI_PROVIDER_MODE + key
+    python scripts/score_quiz_prompt.py --prompt-version v1   # compare with the baseline
 
-For each golden skill it builds the real prompt, gets a quiz, runs quality checks and
-reports how closely the questions match the golden topics. The mock provider ignores the
+For each golden skill and level it builds the real prompt, gets a quiz, runs quality checks
+and reports how closely the questions match the golden topics. The mock provider ignores the
 prompt, so only --live shows whether a prompt change is actually better.
 """
 import argparse
@@ -23,6 +24,13 @@ BANNED = ("all of the above", "none of the above")
 
 def load_golden(path: Path = GOLDEN_PATH) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def iter_golden(golden: dict):
+    """Yield (skill_key, level, questions) for every skill and level."""
+    for skill_key, entry in golden["skills"].items():
+        for level, block in entry["levels"].items():
+            yield skill_key, int(level), block["questions"]
 
 
 def _tokens(text: str) -> set[str]:
@@ -89,28 +97,29 @@ def golden_overlap(questions, golden_questions) -> float:
     return sum(best) / len(best)
 
 
-def score_skill(skill_key: str, level: int, golden_questions, live: bool) -> dict:
+def score_skill(skill_key: str, level: int, golden_questions, live: bool,
+                prompt_version: str = "v2") -> dict:
     from app.prompts import build_prompt
     from app.providers import get_primary
     from app.providers.mock import MockProvider
     from app.schemas import GenerationRequest
 
-    request = GenerationRequest(task="quiz", skillKey=skill_key, level=level, promptVersion="v1")
+    request = GenerationRequest(task="quiz", skillKey=skill_key, level=level,
+                                promptVersion=prompt_version)
     prompt = build_prompt(request)
     provider = get_primary() if live else MockProvider()
+    result = {"skill": skill_key, "level": level, "provider": provider.name}
     try:
         payload = provider.generate(prompt, "quiz", timeout=60)
         questions = payload.get("questions") if isinstance(payload, dict) else None
     except Exception as exc:  # noqa: BLE001
-        return {"skill": skill_key, "provider": provider.name, "score": 0.0,
-                "problems": [f"generation failed: {exc}"], "overlap": 0.0}
+        return {**result, "score": 0.0, "problems": [f"generation failed: {exc}"], "overlap": 0.0}
 
     problems = check_quiz(questions, 10)
     checks_total = 10
     score = max(0.0, 100.0 * (checks_total - len(problems)) / checks_total)
     return {
-        "skill": skill_key,
-        "provider": provider.name,
+        **result,
         "score": score,
         "problems": problems,
         "overlap": golden_overlap(questions, golden_questions),
@@ -120,14 +129,14 @@ def score_skill(skill_key: str, level: int, golden_questions, live: bool) -> dic
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--live", action="store_true", help="use the real provider from AI_PROVIDER_MODE")
+    parser.add_argument("--prompt-version", choices=("v1", "v2"), default="v2")
     parser.add_argument("--min-score", type=float, default=80.0)
     args = parser.parse_args()
 
-    golden = load_golden()
     failed = False
-    for skill_key, entry in golden["skills"].items():
-        result = score_skill(skill_key, entry["level"], entry["questions"], args.live)
-        print(f"{skill_key}: score {result['score']:.0f}/100 "
+    for skill_key, level, questions in iter_golden(load_golden()):
+        result = score_skill(skill_key, level, questions, args.live, args.prompt_version)
+        print(f"{skill_key} level {level}: score {result['score']:.0f}/100 "
               f"(provider {result['provider']}, golden overlap {result['overlap']:.2f})")
         for problem in result["problems"]:
             print(f"  - {problem}")
