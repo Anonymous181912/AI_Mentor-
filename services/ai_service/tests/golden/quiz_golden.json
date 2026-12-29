@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "note": "Draft reference questions. Needs human fact review before use as ground truth.",
+  "note": "Reference questions reviewed by Ragavi.",
   "skills": {
     "sql": {
       "levels": {
