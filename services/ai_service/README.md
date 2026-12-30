@@ -10,8 +10,9 @@ checks. It is the only component allowed to call an LLM.
 | `app/main.py` | FastAPI application and health endpoint |
 | `app/api/routes.py` | `POST /generate/{task}` endpoint |
 | `app/schemas.py` | Request/response schemas with camelCase aliases for the Node API |
-| `app/providers/` | One interface, three implementations: Gemini (primary), Groq (backup), Mock (tests) |
+| `app/providers/` | One interface, three implementations: Gemini and Groq (each backs up the other), Mock (tests; never a backup for a real mode) |
 | `app/prompts/registry.py` | Versioned prompts built only from skill keys, levels and topics (AI-17) |
+| `app/course_builder/` | Turns a course PDF into a draft course file: `python -m app.course_builder add --help`. See `db/seeds/courses/README.md` |
 | `app/generation/validator.py` | Schema/shape checks for every task (AI-01 to AI-06) |
 | `app/generation/safety.py` | Dangerous-command and approved-link checks (AI-14 to AI-16) |
 | `app/generation/orchestrator.py` | 3 retries, backup provider, 60 s budget, friendly failure (AI-07 to AI-09) |

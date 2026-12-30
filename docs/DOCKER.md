@@ -100,8 +100,9 @@ The `migrate` job keeps applied filenames and checksums in `schema_migrations`:
 
 Open <http://localhost:5173> and create an account — the full learner flow is wired:
 onboarding → role ranking → skill quiz → deterministic path → saved outline and lesson →
-lesson check. Mock AI mode needs no keys. Admin CRUD routes still return
-`501 NOT_IMPLEMENTED`, as does Google sign-in (it is reused from the existing provider code).
+lesson check. Mock AI mode needs no keys. Admin routes answer for admins and return `403` to
+learners. Google sign-in needs the Firebase values in `.env`; without them it returns `503` and
+email sign-in keeps working.
 
 If you already have a token from an earlier build, sign out and sign in again: the API now
 issues tokens from `/api/v1/auth/register` and `/api/v1/auth/login`, stored under

@@ -2,6 +2,7 @@ import type { Level } from "@ai-mentor/shared";
 import type { QueryResultRow } from "pg";
 
 import { generate } from "../../ai/client";
+import { env } from "../../config/env";
 import { ensureCatalog, skillIdForKey } from "../../db/catalog";
 import { query, withTransaction } from "../../db/pool";
 import { badRequest, forbidden, notFound, unprocessable } from "../../errors";
@@ -124,7 +125,7 @@ export async function generateQuiz(
     skillKey,
     level,
     topic,
-    promptVersion: process.env.PROMPT_VERSION ?? "v1",
+    promptVersion: env.promptVersion,
   });
 
   checkQuestions(result?.data?.questions, expected);
