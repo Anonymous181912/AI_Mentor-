@@ -223,7 +223,17 @@ TOKEN=$(npm run dev:token --silent | tail -1)
 curl -H "Authorization: Bearer $TOKEN" http://localhost:4000/api/v1/roles
 ```
 
-PowerShell: `$TOKEN = (npm run dev:token --silent | Select-Object -Last 1)`.
+Windows PowerShell: `curl` resolves to `Invoke-WebRequest`, which uses different flags, so
+call `curl.exe` explicitly. Run these from the repo root:
+
+```powershell
+curl.exe http://localhost:4000/health
+# {"status":"ok","service":"user-api","version":"0.1.0"}
+
+curl.exe -i http://localhost:4000/api/v1/roles                  # 401 UNAUTHORIZED
+$TOKEN = (npm run dev:token --silent | Select-Object -Last 1)
+curl.exe -H "Authorization: Bearer $TOKEN" http://localhost:4000/api/v1/roles
+```
 
 Some lesson routes are still scaffolded and answer `501 NOT_IMPLEMENTED`
 (`/path/:pathId/lessons/:lessonId`, its `/check`, and `/quiz/:quizId/submit`). That is
