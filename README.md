@@ -10,9 +10,8 @@ the way.
 > code scaffold** built to that specification: React web app, Express User API, Python
 > AI service, database migrations, role seeds, shared types, CI and project docs.
 > The learner flow is now wired end to end: landing, sign up/sign in, onboarding,
-> role ranking, quizzes, path, saved outlines/lessons and lesson checks. Only the admin
-> CRUD routes remain `501 NOT_IMPLEMENTED`; Google sign-in also awaits the existing
-> provider code. See [Implementation status](#implementation-status) for the full table.
+> role ranking, quizzes, path, saved outlines/lessons and lesson checks. Google sign-in
+> needs Firebase keys in `.env`. See [Implementation status](#implementation-status) for the full table.
 > The SRS names `github.com/Deepak3699/Ai_Mentor` as the repository whose existing code
 > is reused for login and other shared services.
 

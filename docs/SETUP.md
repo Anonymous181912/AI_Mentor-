@@ -235,10 +235,8 @@ $TOKEN = (npm run dev:token --silent | Select-Object -Last 1)
 curl.exe -H "Authorization: Bearer $TOKEN" http://localhost:4000/api/v1/roles
 ```
 
-Some lesson routes are still scaffolded and answer `501 NOT_IMPLEMENTED`
-(`/path/:pathId/lessons/:lessonId`, its `/check`, and `/quiz/:quizId/submit`). That is
-expected until those PRs are merged; the Lesson page shows a labelled preview lesson in the
-meantime.
+Every route in the learner flow is connected: no route answers `501`. If one does, your branch is
+older than `main`; pull `main` and run `npm install` again.
 
 ## 15. Run the tests
 
@@ -271,7 +269,9 @@ code, not reproduced)*.
 | `[migrate] failed Error: connect ECONNREFUSED 127.0.0.1:5999` | `DATABASE_URL` points at a host or port where no database is listening, or `.env` was not saved | Re-copy the full string from Neon into `.env` and run `npm run migrate` again |
 | `Error: listen EADDRINUSE: address already in use 0.0.0.0:4000` | Another API (or program) is already using port 4000 | Stop the other process, or set `PORT=4001` in `.env` and also point the web proxy/`VITE_API_URL` at it |
 | `curl http://localhost:4000/api/v1/roles` returns `{"success":false,"error":{"code":"UNAUTHORIZED",...}}` | No `Authorization` header | Send `-H "Authorization: Bearer $TOKEN"` using the output of `npm run dev:token` |
-| `501` with `NOT_IMPLEMENTED` on `/path/.../lessons/...` or `/quiz/.../submit` | Those routes are not implemented in the API yet | Expected for now; not a setup problem |
+| `501` with `NOT_IMPLEMENTED` on any route | Your branch is older than `main` | Pull `main`, then run `npm install` and `npm run migrate` |
+| `Unsupported prompt version` or weak quiz questions | `.env` still says `PROMPT_VERSION=v1` (the old prompts) | Set `PROMPT_VERSION=v2`, as in `.env.example`, and restart |
+| AI answers fail with a real key | `.env` still names a retired model (`llama-3.1-8b-instant`, `gemini-1.5-flash`) | Copy `GEMINI_MODEL` and `GROQ_MODEL` from `.env.example` |
 | `Missing script: "seed"` or `"dev:token"` | Your fork is older than the merged onboarding PR | Merge `upstream/main` (step 2) and run `npm install` again *(from the code, not reproduced)* |
 | Connection rejected or "SSL/TLS required" with Neon | `?sslmode=require` was dropped from the string | Paste the full string from Neon, including `?sslmode=require` *(from Neon docs, not reproduced)* |
 | Web app keeps sending you to the login page | No valid token in the browser | Run step 13 again and set `ai-mentor.token` in the console |
