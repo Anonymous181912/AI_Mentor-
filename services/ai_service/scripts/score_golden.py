@@ -29,6 +29,7 @@ def score(mode: str) -> str:
     from app.prompts import build_prompt
     from app.providers import get_primary
     from app.schemas import GenerationRequest
+    from score_quiz_prompt import iter_golden
 
     provider = get_primary()
     golden = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
@@ -41,16 +42,15 @@ def score(mode: str) -> str:
         times.append(time.monotonic() - start)
         return data
 
-    for skill, entry in golden["skills"].items():
+    for skill, level, questions in iter_golden(golden):
         quizzes += 1
-        request = GenerationRequest(task="quiz", skillKey=skill, level=entry["level"])
+        request = GenerationRequest(task="quiz", skillKey=skill, level=level)
         try:
             check_safety(validate_payload("quiz", call(build_prompt(request))))
             valid += 1
         except Exception as exc:  # noqa: BLE001 - a failed quiz is a result, not a crash
-            errors.append(f"{skill} quiz: {exc}")
+            errors.append(f"{skill} level {level} quiz: {exc}")
 
-        questions = entry["questions"]
         total += len(questions)
         for start in range(0, len(questions), 10):
             batch = questions[start : start + 10]
@@ -64,7 +64,7 @@ def score(mode: str) -> str:
                 answers = call(prompt)["questions"]
                 right += sum(a.get("correct_index") == q["correct_index"] for a, q in zip(answers, batch))
             except Exception as exc:  # noqa: BLE001
-                errors.append(f"{skill} answers: {exc}")
+                errors.append(f"{skill} level {level} answers: {exc}")
 
     for error in errors:
         print(f"{mode}: {error}", file=sys.stderr)
@@ -74,7 +74,7 @@ def score(mode: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("modes", nargs="+", help="mock, gemini, groq or ollama")
+    parser.add_argument("modes", nargs="+", help="mock, gemini or groq")
     parser.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 

@@ -19,7 +19,7 @@ class GenerationRequest(BaseModel):
     topic: str | None = None
     question: str | None = Field(alias="question", default=None, max_length=1000)
     language: str = Field(alias="language", default="en", max_length=12)
-    prompt_version: str = Field(alias="promptVersion", default="v1")
+    prompt_version: str = Field(alias="promptVersion", default="v2")
 
 
 class GenerationResult(BaseModel):
