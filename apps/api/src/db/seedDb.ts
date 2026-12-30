@@ -14,7 +14,7 @@ export interface CourseTopicSeed {
   level: number;
   position: number;
   summary: string;
-  pages: unknown[];
+  pages: string;
 }
 
 export interface CourseSeed {
@@ -28,14 +28,13 @@ export interface CourseSeed {
 }
 
 export interface SeedCoursesResult {
-  coursesProcessed: number;
-  coursesInserted: number;
-  topicsInserted: number;
-  courseTopicsInserted: number;
+  courses: number;
+  topics: number;
 }
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const KEY_RE = /^[a-z][a-z0-9_]*$/;
+const TOPIC_KEY_RE = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+const SKILL_KEY_RE = /^[a-z][a-z0-9_]*$/;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 
 const titleCase = (key: string): string =>
@@ -85,10 +84,10 @@ export function validateCourseSeed(input: unknown, sourceLabel = "course seed"):
   const title = requireNonEmptyString(input, "title", sourceLabel);
   const domain = requireNonEmptyString(input, "domain", sourceLabel);
   const licence = requireNonEmptyString(input, "licence", sourceLabel);
-  const sourceSha256 = requireNonEmptyString(input, "source_sha256", sourceLabel);
+  const sourceSha256 = requireNonEmptyString(input, "sourceSha256", sourceLabel);
   if (!SHA256_RE.test(sourceSha256)) {
     throw new Error(
-      `${sourceLabel}: "source_sha256" must be a 64-character lowercase hexadecimal SHA-256 string`,
+      `${sourceLabel}: "sourceSha256" must be a 64-character lowercase hexadecimal SHA-256 string`,
     );
   }
 
@@ -97,26 +96,25 @@ export function validateCourseSeed(input: unknown, sourceLabel = "course seed"):
   }
 
   const seenTopicKeys = new Set<string>();
-  const seenPositions = new Set<number>();
   const topics: CourseTopicSeed[] = input.topics.map((rawTopic, index) => {
     const topicContext = `${sourceLabel} topics[${index}]`;
     if (!isPlainObject(rawTopic)) {
       throw new Error(`${topicContext}: topic must be an object`);
     }
 
-    const topicKey = requireNonEmptyString(rawTopic, "topic_key", topicContext);
-    if (!KEY_RE.test(topicKey)) {
-      throw new Error(`${topicContext}: invalid "topic_key" format "${topicKey}"`);
+    const topicKey = requireNonEmptyString(rawTopic, "topicKey", topicContext);
+    if (!TOPIC_KEY_RE.test(topicKey)) {
+      throw new Error(`${topicContext}: invalid "topicKey" format "${topicKey}"`);
     }
     if (seenTopicKeys.has(topicKey)) {
-      throw new Error(`${sourceLabel}: duplicate topic_key "${topicKey}" in course "${slug}"`);
+      throw new Error(`${sourceLabel}: duplicate topicKey "${topicKey}" in course "${slug}"`);
     }
     seenTopicKeys.add(topicKey);
 
     const topicTitle = requireNonEmptyString(rawTopic, "title", topicContext);
-    const skillKey = requireNonEmptyString(rawTopic, "skill_key", topicContext);
-    if (!KEY_RE.test(skillKey)) {
-      throw new Error(`${topicContext}: invalid "skill_key" format "${skillKey}"`);
+    const skillKey = requireNonEmptyString(rawTopic, "skillKey", topicContext);
+    if (!SKILL_KEY_RE.test(skillKey)) {
+      throw new Error(`${topicContext}: invalid "skillKey" format "${skillKey}"`);
     }
 
     const level = rawTopic.level;
@@ -124,22 +122,13 @@ export function validateCourseSeed(input: unknown, sourceLabel = "course seed"):
       throw new Error(`${topicContext}: "level" must be an integer between 1 and 3`);
     }
 
-    const position = rawTopic.position;
-    if (typeof position !== "number" || !Number.isInteger(position) || position < 1) {
-      throw new Error(`${topicContext}: "position" must be a positive integer`);
-    }
-    if (seenPositions.has(position)) {
-      throw new Error(`${sourceLabel}: duplicate position ${position} in course "${slug}"`);
-    }
-    seenPositions.add(position);
-
     const rawSummary = rawTopic.summary;
     if (rawSummary !== undefined && typeof rawSummary !== "string") {
       throw new Error(`${topicContext}: "summary" must be a string`);
     }
     const rawPages = rawTopic.pages;
-    if (rawPages !== undefined && !Array.isArray(rawPages)) {
-      throw new Error(`${topicContext}: "pages" must be an array`);
+    if (rawPages !== undefined && typeof rawPages !== "string") {
+      throw new Error(`${topicContext}: "pages" must be text such as "3-9"`);
     }
 
     return {
@@ -147,9 +136,9 @@ export function validateCourseSeed(input: unknown, sourceLabel = "course seed"):
       title: topicTitle,
       skill_key: skillKey,
       level,
-      position,
+      position: index + 1, // the order in the file is the order in the course
       summary: rawSummary ?? "",
-      pages: rawPages ?? [],
+      pages: rawPages ?? "",
     };
   });
 
@@ -194,7 +183,7 @@ export function loadCourseSeeds(dir: string = getDefaultCoursesDir()): CourseSee
 
     if (seenHashes.has(course.source_sha256)) {
       throw new Error(
-        `Duplicate course source_sha256 "${course.source_sha256}" across approved seed files`,
+        `Duplicate course sourceSha256 "${course.source_sha256}" across approved seed files`,
       );
     }
     seenHashes.add(course.source_sha256);
@@ -208,7 +197,7 @@ export function loadCourseSeeds(dir: string = getDefaultCoursesDir()): CourseSee
           existing.level !== topic.level
         ) {
           throw new Error(
-            `Conflicting master metadata for shared topic_key "${topic.topic_key}" between "${existing.slug}" and "${course.slug}"`,
+            `Conflicting master metadata for shared topicKey "${topic.topic_key}" between "${existing.slug}" and "${course.slug}"`,
           );
         }
       } else {
@@ -228,117 +217,52 @@ export function loadCourseSeeds(dir: string = getDefaultCoursesDir()): CourseSee
 }
 
 /**
- * Insert approved course seed files idempotently using the caller's transaction client.
- * Existing matching rows are left unchanged; slug/hash or shared-topic metadata mismatches fail clearly.
+ * Make the database match the approved course files, inside the caller's transaction.
+ * The files are the source of truth (like the role seeds), so a corrected course also reaches a
+ * database that already holds the old version. loadCourseSeeds has rejected conflicts between files.
+ * shortcut: a course set back to draft stays in databases that loaded it; add unpublish when we need it.
  */
 export async function seedCourses(
   client: PoolClient,
   coursesDir: string = getDefaultCoursesDir(),
 ): Promise<SeedCoursesResult> {
   const courses = loadCourseSeeds(coursesDir);
-  let coursesInserted = 0;
-  let topicsInserted = 0;
-  let courseTopicsInserted = 0;
+  let topicCount = 0;
 
   for (const course of courses) {
-    const existingBySlug = await client.query<{ course_id: string; source_sha256: string }>(
-      `SELECT course_id, source_sha256 FROM courses WHERE slug = $1`,
-      [course.slug],
+    // The same PDF under a new slug is a renamed course, not a second one.
+    await client.query("DELETE FROM courses WHERE source_sha256 = $1 AND slug <> $2", [course.source_sha256, course.slug]);
+    const { rows } = await client.query<{ course_id: string }>(
+      `INSERT INTO courses (slug, title, domain, source_sha256, licence, status)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (slug) DO UPDATE
+         SET title = EXCLUDED.title, domain = EXCLUDED.domain, source_sha256 = EXCLUDED.source_sha256,
+             licence = EXCLUDED.licence, status = EXCLUDED.status
+       RETURNING course_id`,
+      [course.slug, course.title, course.domain, course.source_sha256, course.licence, course.status],
     );
+    const courseId = rows[0].course_id;
 
-    let courseId: string;
-    if (existingBySlug.rows.length > 0) {
-      const existing = existingBySlug.rows[0];
-      if (existing.source_sha256 !== course.source_sha256) {
-        throw new Error(
-          `Course slug/hash mismatch for "${course.slug}": existing source_sha256 differs from seed file`,
-        );
-      }
-      courseId = existing.course_id;
-    } else {
-      const existingByHash = await client.query<{ slug: string }>(
-        `SELECT slug FROM courses WHERE source_sha256 = $1`,
-        [course.source_sha256],
-      );
-      if (existingByHash.rows.length > 0) {
-        throw new Error(
-          `Course source_sha256 mismatch: hash already belongs to slug "${existingByHash.rows[0].slug}", cannot insert "${course.slug}"`,
-        );
-      }
-
-      const inserted = await client.query<{ course_id: string }>(
-        `INSERT INTO courses (slug, title, domain, source_sha256, licence, status)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (slug) DO NOTHING
-         RETURNING course_id`,
-        [
-          course.slug,
-          course.title,
-          course.domain,
-          course.source_sha256,
-          course.licence,
-          course.status,
-        ],
-      );
-
-      if (inserted.rows.length > 0) {
-        courseId = inserted.rows[0].course_id;
-        coursesInserted += 1;
-      } else {
-        const refetched = await client.query<{ course_id: string; source_sha256: string }>(
-          `SELECT course_id, source_sha256 FROM courses WHERE slug = $1`,
-          [course.slug],
-        );
-        if (refetched.rows.length === 0 || refetched.rows[0].source_sha256 !== course.source_sha256) {
-          throw new Error(`Course slug/hash mismatch while inserting "${course.slug}"`);
-        }
-        courseId = refetched.rows[0].course_id;
-      }
-    }
-
+    // Positions are unique per course, so a new order is written from an empty list.
+    await client.query("DELETE FROM course_topics WHERE course_id = $1", [courseId]);
     for (const topic of course.topics) {
-      const existingTopic = await client.query<{ title: string; skill_key: string; level: number }>(
-        `SELECT title, skill_key, level FROM topics WHERE topic_key = $1`,
-        [topic.topic_key],
+      await client.query(
+        `INSERT INTO topics (topic_key, title, skill_key, level)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (topic_key) DO UPDATE
+           SET title = EXCLUDED.title, skill_key = EXCLUDED.skill_key, level = EXCLUDED.level`,
+        [topic.topic_key, topic.title, topic.skill_key, topic.level],
       );
-
-      if (existingTopic.rows.length > 0) {
-        const row = existingTopic.rows[0];
-        if (
-          row.title !== topic.title ||
-          row.skill_key !== topic.skill_key ||
-          row.level !== topic.level
-        ) {
-          throw new Error(
-            `Conflicting master metadata for existing topic_key "${topic.topic_key}" (course "${course.slug}")`,
-          );
-        }
-      } else {
-        const insertedTopic = await client.query(
-          `INSERT INTO topics (topic_key, title, skill_key, level)
-           VALUES ($1, $2, $3, $4)
-           ON CONFLICT (topic_key) DO NOTHING`,
-          [topic.topic_key, topic.title, topic.skill_key, topic.level],
-        );
-        topicsInserted += insertedTopic.rowCount ?? 0;
-      }
-
-      const insertedLink = await client.query(
+      await client.query(
         `INSERT INTO course_topics (course_id, topic_key, position, summary, pages)
-         VALUES ($1, $2, $3, $4, $5::jsonb)
-         ON CONFLICT (course_id, topic_key) DO NOTHING`,
-        [courseId, topic.topic_key, topic.position, topic.summary, JSON.stringify(topic.pages)],
+         VALUES ($1, $2, $3, $4, $5)`,
+        [courseId, topic.topic_key, topic.position, topic.summary, topic.pages],
       );
-      courseTopicsInserted += insertedLink.rowCount ?? 0;
+      topicCount += 1;
     }
   }
 
-  return {
-    coursesProcessed: courses.length,
-    coursesInserted,
-    topicsInserted,
-    courseTopicsInserted,
-  };
+  return { courses: courses.length, topics: topicCount };
 }
 
 /** Load skills, roles, role_skills, and approved courses from db/seeds into the database. Safe to run again. */
@@ -383,7 +307,7 @@ async function main(): Promise<void> {
     const courseResult = await seedCourses(client);
     await client.query("COMMIT");
     console.log(
-      `[seed] ${keys.size} skills, ${roleSeeds.length} roles, and ${courseResult.coursesProcessed} approved courses loaded (${courseResult.coursesInserted} new courses, ${courseResult.topicsInserted} new topics, ${courseResult.courseTopicsInserted} new course_topics)`,
+      `[seed] ${keys.size} skills, ${roleSeeds.length} roles and ${courseResult.courses} approved courses (${courseResult.topics} topics) loaded`,
     );
   } catch (error) {
     await client.query("ROLLBACK");

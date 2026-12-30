@@ -33,27 +33,25 @@ function makeCourseFixture(overrides: Record<string, unknown> = {}): Record<stri
     slug: "linux-basics",
     title: "Linux Basics",
     domain: "systems",
-    source_sha256: HASH_A,
+    sourceSha256: HASH_A,
     licence: "CC-BY-4.0",
     status: "approved",
     topics: [
       {
-        topic_key: "linux_navigation",
+        topicKey: "linux_navigation",
         title: "Filesystem Navigation",
-        skill_key: "linux_cli",
+        skillKey: "linux_cli",
         level: 1,
-        position: 1,
         summary: "Navigate directories using pwd, ls, and cd.",
-        pages: [{ title: "Paths", body: "Absolute and relative paths." }],
+        pages: "1-2",
       },
       {
-        topic_key: "linux_permissions",
+        topicKey: "linux_permissions",
         title: "File Permissions",
-        skill_key: "linux_cli",
+        skillKey: "linux_cli",
         level: 2,
-        position: 2,
         summary: "Read and update POSIX permission bits.",
-        pages: [{ title: "chmod basics", body: "Understand r, w, and x flags." }],
+        pages: "1-2",
       },
     ],
     ...overrides,
@@ -87,7 +85,7 @@ describe("Course seed validation (T2-1)", () => {
   });
 
   it("skips draft courses and rejects unsupported status values", () => {
-    expect(validateCourseSeed(makeCourseFixture({ status: "draft", source_sha256: HASH_DRAFT }))).toBeNull();
+    expect(validateCourseSeed(makeCourseFixture({ status: "draft", sourceSha256: HASH_DRAFT }))).toBeNull();
     expect(() => validateCourseSeed(makeCourseFixture({ status: "pending" }))).toThrow(/status/i);
     expect(() => validateCourseSeed(makeCourseFixture({ status: undefined }))).toThrow(/status/i);
   });
@@ -102,76 +100,89 @@ describe("Course seed validation (T2-1)", () => {
     expect(sample!.source_sha256).toMatch(/^[a-f0-9]{64}$/);
   });
 
-  it("rejects missing required fields, bad SHA-256 hashes, invalid keys, levels, and positions", () => {
+  it("rejects missing required fields, bad SHA-256 hashes, invalid keys, levels and pages", () => {
     expect(() => validateCourseSeed(makeCourseFixture({ slug: "" }))).toThrow(/slug/i);
     expect(() => validateCourseSeed(makeCourseFixture({ slug: "Invalid Slug!" }))).toThrow(/slug/i);
     expect(() => validateCourseSeed(makeCourseFixture({ title: "   " }))).toThrow(/title/i);
     expect(() => validateCourseSeed(makeCourseFixture({ domain: "" }))).toThrow(/domain/i);
     expect(() => validateCourseSeed(makeCourseFixture({ licence: "" }))).toThrow(/licence/i);
-    expect(() => validateCourseSeed(makeCourseFixture({ source_sha256: "abc123" }))).toThrow(/source_sha256/i);
-    expect(() => validateCourseSeed(makeCourseFixture({ source_sha256: "A".repeat(64) }))).toThrow(/source_sha256/i);
+    expect(() => validateCourseSeed(makeCourseFixture({ sourceSha256: "abc123" }))).toThrow(/sourceSha256/);
+    expect(() => validateCourseSeed(makeCourseFixture({ sourceSha256: "A".repeat(64) }))).toThrow(/sourceSha256/);
     expect(() => validateCourseSeed(makeCourseFixture({ topics: [] }))).toThrow(/topics/i);
 
     const baseTopics = (makeCourseFixture().topics as Record<string, unknown>[]);
     expect(() =>
-      validateCourseSeed(makeCourseFixture({ topics: [{ ...baseTopics[0], topic_key: "Bad-Key" }] })),
-    ).toThrow(/topic_key/i);
+      validateCourseSeed(makeCourseFixture({ topics: [{ ...baseTopics[0], topicKey: "Bad-Key" }] })),
+    ).toThrow(/topicKey/);
     expect(() =>
-      validateCourseSeed(makeCourseFixture({ topics: [{ ...baseTopics[0], skill_key: "Bad Skill" }] })),
-    ).toThrow(/skill_key/i);
+      validateCourseSeed(makeCourseFixture({ topics: [{ ...baseTopics[0], skillKey: "Bad Skill" }] })),
+    ).toThrow(/skillKey/);
 
     for (const badLevel of [0, 4, 1.5, "1"]) {
       expect(() =>
         validateCourseSeed(makeCourseFixture({ topics: [{ ...baseTopics[0], level: badLevel }] })),
       ).toThrow(/level/i);
     }
-    for (const badPos of [0, -1, 1.5, "1"]) {
-      expect(() =>
-        validateCourseSeed(makeCourseFixture({ topics: [{ ...baseTopics[0], position: badPos }] })),
-      ).toThrow(/position/i);
-    }
+    // Page content instead of a page range (the old shape) must not load.
+    expect(() =>
+      validateCourseSeed(makeCourseFixture({ topics: [{ ...baseTopics[0], pages: [{ title: "x", body: "y" }] }] })),
+    ).toThrow(/pages/);
   });
 
-  it("rejects duplicate positions and duplicate topic keys within a course", () => {
+  it("loads a file written by the Course Builder (the format in db/seeds/courses/README.md)", () => {
+    // Same keys as services/ai_service/app/course_builder/pipeline.py writes, after a person approved it.
+    const course = validateCourseSeed({
+      slug: "introduction-to-sql", title: "Introduction to SQL", domain: "Data Analyst", sourceFile: "intro-sql.pdf",
+      sourceSha256: HASH_A, licence: "Own work", status: "approved", aiMode: "groq",
+      topics: [
+        { topicKey: "sql.select-basics", title: "SELECT basics", skillKey: "sql", level: 1, pages: "1-2",
+          summary: "", isNew: true, questions: [], warnings: [] },
+        { topicKey: "sql.joining-tables", title: "Joining tables", skillKey: "sql", level: 2, pages: "3-4",
+          summary: "", isNew: true },
+      ],
+    });
+    expect(course!.topics.map((t) => [t.topic_key, t.position, t.pages])).toEqual([
+      ["sql.select-basics", 1, "1-2"],
+      ["sql.joining-tables", 2, "3-4"],
+    ]);
+  });
+
+  it("rejects an approved course whose empty boxes were not filled", () => {
+    const topic = (makeCourseFixture().topics as Record<string, unknown>[])[0];
+    expect(() => validateCourseSeed(makeCourseFixture({ licence: "" }))).toThrow(/licence/);
+    expect(() => validateCourseSeed(makeCourseFixture({ topics: [{ ...topic, skillKey: "" }] }))).toThrow(/skillKey/);
+    expect(() => validateCourseSeed(makeCourseFixture({ topics: [{ ...topic, level: null }] }))).toThrow(/level/);
+  });
+
+  it("rejects duplicate topic keys within a course", () => {
     const baseTopics = makeCourseFixture().topics as Record<string, unknown>[];
     expect(() =>
       validateCourseSeed(
         makeCourseFixture({
           topics: [
             baseTopics[0],
-            { ...baseTopics[1], position: 1 },
+            { ...baseTopics[1], topicKey: baseTopics[0].topicKey },
           ],
         }),
       ),
-    ).toThrow(/duplicate position/i);
-
-    expect(() =>
-      validateCourseSeed(
-        makeCourseFixture({
-          topics: [
-            baseTopics[0],
-            { ...baseTopics[1], topic_key: baseTopics[0].topic_key },
-          ],
-        }),
-      ),
-    ).toThrow(/duplicate topic_key/i);
+    ).toThrow(/duplicate topicKey/);
   });
 
   it("rejects duplicate slugs, duplicate hashes, and conflicting shared topic metadata across files", () => {
     withTempDir((dir) => {
-      writeJson(dir, "a.json", makeCourseFixture({ slug: "course-a", source_sha256: HASH_A }));
-      writeJson(dir, "b.json", makeCourseFixture({ slug: "course-a", source_sha256: HASH_B }));
+      writeJson(dir, "a.json", makeCourseFixture({ slug: "course-a", sourceSha256: HASH_A }));
+      writeJson(dir, "b.json", makeCourseFixture({ slug: "course-a", sourceSha256: HASH_B }));
       expect(() => loadCourseSeeds(dir)).toThrow(/duplicate.*slug/i);
     });
 
     withTempDir((dir) => {
-      writeJson(dir, "a.json", makeCourseFixture({ slug: "course-a", source_sha256: HASH_A }));
-      writeJson(dir, "b.json", makeCourseFixture({ slug: "course-b", source_sha256: HASH_A }));
-      expect(() => loadCourseSeeds(dir)).toThrow(/duplicate.*source_sha256/i);
+      writeJson(dir, "a.json", makeCourseFixture({ slug: "course-a", sourceSha256: HASH_A }));
+      writeJson(dir, "b.json", makeCourseFixture({ slug: "course-b", sourceSha256: HASH_A }));
+      expect(() => loadCourseSeeds(dir)).toThrow(/duplicate.*sourceSha256/i);
     });
 
     withTempDir((dir) => {
-      writeJson(dir, "a.json", makeCourseFixture({ slug: "course-a", source_sha256: HASH_A }));
+      writeJson(dir, "a.json", makeCourseFixture({ slug: "course-a", sourceSha256: HASH_A }));
       const conflictingTopic = {
         ...(makeCourseFixture().topics as Record<string, unknown>[])[0],
         level: 3,
@@ -179,9 +190,9 @@ describe("Course seed validation (T2-1)", () => {
       writeJson(
         dir,
         "b.json",
-        makeCourseFixture({ slug: "course-b", source_sha256: HASH_B, topics: [conflictingTopic] }),
+        makeCourseFixture({ slug: "course-b", sourceSha256: HASH_B, topics: [conflictingTopic] }),
       );
-      expect(() => loadCourseSeeds(dir)).toThrow(/conflict.*topic_key/i);
+      expect(() => loadCourseSeeds(dir)).toThrow(/conflict.*topicKey/i);
     });
   });
 });
@@ -244,9 +255,8 @@ describe.runIf(runPgTests)("Course tables and seeding (T2-1) — Dedicated Postg
       const first = await seedCourses(client, getDefaultCoursesDir());
       await client.query("COMMIT");
 
-      expect(first.coursesInserted).toBeGreaterThanOrEqual(1);
-      expect(first.topicsInserted).toBeGreaterThanOrEqual(2);
-      expect(first.courseTopicsInserted).toBeGreaterThanOrEqual(2);
+      expect(first.courses).toBeGreaterThanOrEqual(1);
+      expect(first.topics).toBeGreaterThanOrEqual(2);
 
       const snapshotBefore = {
         courses: (await client.query(`SELECT * FROM courses ORDER BY slug`)).rows,
@@ -260,9 +270,7 @@ describe.runIf(runPgTests)("Course tables and seeding (T2-1) — Dedicated Postg
       const second = await seedCourses(client, getDefaultCoursesDir());
       await client.query("COMMIT");
 
-      expect(second.coursesInserted).toBe(0);
-      expect(second.topicsInserted).toBe(0);
-      expect(second.courseTopicsInserted).toBe(0);
+      expect(second).toEqual(first);
 
       const snapshotAfter = {
         courses: (await client.query(`SELECT * FROM courses ORDER BY slug`)).rows,
@@ -282,7 +290,7 @@ describe.runIf(runPgTests)("Course tables and seeding (T2-1) — Dedicated Postg
     writeJson(
       tempCoursesDir,
       "draft-course.json",
-      makeCourseFixture({ slug: "draft-only", source_sha256: HASH_DRAFT, status: "draft" }),
+      makeCourseFixture({ slug: "draft-only", sourceSha256: HASH_DRAFT, status: "draft" }),
     );
     const client = await getPool().connect();
     try {
@@ -290,7 +298,7 @@ describe.runIf(runPgTests)("Course tables and seeding (T2-1) — Dedicated Postg
       const summary = await seedCourses(client, tempCoursesDir);
       await client.query("COMMIT");
 
-      expect(summary.coursesProcessed).toBe(0);
+      expect(summary.courses).toBe(0);
       expect((await client.query(`SELECT count(*)::int AS n FROM courses`)).rows[0].n).toBe(0);
       expect((await client.query(`SELECT count(*)::int AS n FROM topics`)).rows[0].n).toBe(0);
       expect((await client.query(`SELECT count(*)::int AS n FROM course_topics`)).rows[0].n).toBe(0);
@@ -301,18 +309,17 @@ describe.runIf(runPgTests)("Course tables and seeding (T2-1) — Dedicated Postg
 
   it("shares a master topic across multiple courses with distinct course_topics data", async () => {
     const sharedTopic = {
-      topic_key: "linux_navigation",
+      topicKey: "linux_navigation",
       title: "Filesystem Navigation",
-      skill_key: "linux_cli",
+      skillKey: "linux_cli",
       level: 1,
-      position: 1,
       summary: "Course A summary",
-      pages: [{ title: "A page", body: "Alpha" }],
+      pages: "1-2",
     };
     writeJson(
       tempCoursesDir,
       "course-a.json",
-      makeCourseFixture({ slug: "course-a", source_sha256: HASH_A, topics: [sharedTopic] }),
+      makeCourseFixture({ slug: "course-a", sourceSha256: HASH_A, topics: [sharedTopic] }),
     );
     writeJson(
       tempCoursesDir,
@@ -320,22 +327,20 @@ describe.runIf(runPgTests)("Course tables and seeding (T2-1) — Dedicated Postg
       makeCourseFixture({
         slug: "course-b",
         title: "Ops Shell Lab",
-        source_sha256: HASH_B,
+        sourceSha256: HASH_B,
         topics: [
           {
-            ...sharedTopic,
-            position: 2,
-            summary: "Course B summary",
-            pages: [{ title: "B page", body: "Beta" }],
+            topicKey: "net_basics",
+            title: "Network Diagnostics",
+            skillKey: "networking",
+            level: 1,
+            summary: "Ping and trace basics.",
+            pages: "1-2",
           },
           {
-            topic_key: "net_basics",
-            title: "Network Diagnostics",
-            skill_key: "networking",
-            level: 1,
-            position: 1,
-            summary: "Ping and trace basics.",
-            pages: [{ title: "Connectivity", body: "Check routes and DNS." }],
+            ...sharedTopic,
+            summary: "Course B summary",
+            pages: "1-2",
           },
         ],
       }),
@@ -347,7 +352,7 @@ describe.runIf(runPgTests)("Course tables and seeding (T2-1) — Dedicated Postg
       await seedCourses(client, tempCoursesDir);
       await client.query("COMMIT");
 
-      const topics = await client.query<{ topic_key: string }>(
+      const topics = await client.query<{ topicKey: string }>(
         `SELECT topic_key FROM topics WHERE topic_key = 'linux_navigation'`,
       );
       expect(topics.rows).toHaveLength(1);
@@ -368,75 +373,60 @@ describe.runIf(runPgTests)("Course tables and seeding (T2-1) — Dedicated Postg
     }
   });
 
-  it("rejects slug/hash mismatches and conflicting shared topic metadata without modifying existing rows", async () => {
-    writeJson(tempCoursesDir, "course-a.json", makeCourseFixture({ slug: "course-a", source_sha256: HASH_A }));
+  it("brings a corrected or renamed course into a database that holds the old version", async () => {
+    const topics = makeCourseFixture().topics as Record<string, unknown>[];
     const client = await getPool().connect();
-    try {
+    const seedWith = async (course: Record<string, unknown>) => {
+      writeJson(tempCoursesDir, "course.json", course);
       await client.query("BEGIN");
       await seedCourses(client, tempCoursesDir);
       await client.query("COMMIT");
+      return (
+        await client.query(
+          `SELECT c.slug, c.source_sha256, t.topic_key, t.level, ct.position, ct.summary
+             FROM courses c JOIN course_topics ct USING (course_id) JOIN topics t USING (topic_key)
+            ORDER BY ct.position`,
+        )
+      ).rows;
+    };
+    try {
+      const first = await seedWith(makeCourseFixture());
+      const { rows: before } = await client.query("SELECT course_id FROM courses");
+      expect(first.map((r) => r.topic_key)).toEqual(["linux_navigation", "linux_permissions"]);
 
-      // Same slug, different source_sha256
-      const mismatchDir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-mentor-mismatch-"));
-      try {
-        writeJson(mismatchDir, "course-a.json", makeCourseFixture({ slug: "course-a", source_sha256: HASH_C }));
-        await client.query("BEGIN");
-        await expect(seedCourses(client, mismatchDir)).rejects.toThrow(/source_sha256|mismatch/i);
-        await client.query("ROLLBACK");
-      } finally {
-        fs.rmSync(mismatchDir, { recursive: true, force: true });
-      }
-
-      // Same topic_key in a new course, conflicting level
-      const conflictDir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-mentor-conflict-"));
-      try {
-        const badTopic = {
-          ...(makeCourseFixture().topics as Record<string, unknown>[])[0],
-          level: 3,
-        };
-        writeJson(
-          conflictDir,
-          "course-b.json",
-          makeCourseFixture({ slug: "course-b", source_sha256: HASH_B, topics: [badTopic] }),
-        );
-        await client.query("BEGIN");
-        await expect(seedCourses(client, conflictDir)).rejects.toThrow(/conflict.*topic_key/i);
-        await client.query("ROLLBACK");
-      } finally {
-        fs.rmSync(conflictDir, { recursive: true, force: true });
-      }
-
-      // Verify existing data untouched
-      const courses = await client.query<{ slug: string; source_sha256: string }>(
-        `SELECT slug, source_sha256 FROM courses`,
+      // New level and summary, other order, new edition of the PDF.
+      const corrected = await seedWith(
+        makeCourseFixture({ sourceSha256: HASH_C, topics: [topics[1], { ...topics[0], level: 3, summary: "Fixed." }] }),
       );
-      expect(courses.rows).toEqual([{ slug: "course-a", source_sha256: HASH_A }]);
-      const topic = await client.query<{ level: number }>(
-        `SELECT level FROM topics WHERE topic_key = 'linux_navigation'`,
-      );
-      expect(topic.rows[0].level).toBe(1);
+      expect(corrected).toEqual([
+        expect.objectContaining({ topic_key: "linux_permissions", position: 1, source_sha256: HASH_C }),
+        expect.objectContaining({ topic_key: "linux_navigation", position: 2, level: 3, summary: "Fixed." }),
+      ]);
+      expect((await client.query("SELECT course_id FROM courses")).rows).toEqual(before);
+
+      const shorter = await seedWith(makeCourseFixture({ slug: "linux-start", sourceSha256: HASH_C, topics: [topics[0]] }));
+      expect(shorter).toEqual([expect.objectContaining({ slug: "linux-start", topic_key: "linux_navigation" })]);
     } finally {
       client.release();
     }
   });
 
   it("rolls back the entire seed batch when a later course references an unknown skill", async () => {
-    writeJson(tempCoursesDir, "01-valid.json", makeCourseFixture({ slug: "valid-first", source_sha256: HASH_A }));
+    writeJson(tempCoursesDir, "01-valid.json", makeCourseFixture({ slug: "valid-first", sourceSha256: HASH_A }));
     writeJson(
       tempCoursesDir,
       "02-bad-skill.json",
       makeCourseFixture({
         slug: "bad-skill-second",
-        source_sha256: HASH_B,
+        sourceSha256: HASH_B,
         topics: [
           {
-            topic_key: "missing_skill_topic",
+            topicKey: "missing_skill_topic",
             title: "Unknown Skill Topic",
-            skill_key: "does_not_exist",
+            skillKey: "does_not_exist",
             level: 1,
-            position: 1,
             summary: "Should fail FK.",
-            pages: [],
+            pages: "1-2",
           },
         ],
       }),

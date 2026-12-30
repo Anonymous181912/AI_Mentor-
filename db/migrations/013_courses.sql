@@ -21,7 +21,7 @@ CREATE TABLE course_topics (
   topic_key text NOT NULL REFERENCES topics(topic_key) ON DELETE RESTRICT,
   position integer NOT NULL CHECK (position >= 1),
   summary text NOT NULL DEFAULT '',
-  pages jsonb NOT NULL DEFAULT '[]'::jsonb,
+  pages text NOT NULL DEFAULT '', -- the PDF pages, such as '3-9'
   PRIMARY KEY (course_id, topic_key),
   UNIQUE (course_id, position)
 );
