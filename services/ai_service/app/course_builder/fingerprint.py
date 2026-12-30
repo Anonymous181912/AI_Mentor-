@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 _CHUNK_SIZE = 65536  # 64 KB chunks to keep RAM footprint tiny on large PDFs
@@ -23,14 +24,13 @@ def normalize_text(text: str) -> str:
     return re.sub(r"\s+", " ", without_punct).strip()
 
 
-def slugify(text: str) -> str:
-    """Convert a course or chapter title into a clean kebab-case slug."""
-    cleaned = re.sub(r"[^\w\s-]", "", text.lower())
-    slug = re.sub(r"[\s_]+", "-", cleaned).strip("-")
-    return slug or "untitled-course"
+def slugify(text: str, fallback: str = "untitled-course") -> str:
+    """Convert a course or chapter title into a kebab-case slug (a-z, 0-9): the only form the seed step accepts."""
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", plain.lower())[:80].strip("-") or fallback
 
 
-def _load_existing_courses(courses_dir: Path) -> list[dict]:
+def load_courses(courses_dir: Path) -> list[dict]:
     """Read all valid course JSON files from db/seeds/courses/."""
     if not courses_dir.exists():
         return []
@@ -53,7 +53,7 @@ def find_exact_duplicate(sha256_hash: str, courses_dir: Path) -> str | None:
     if not target:
         return None
 
-    for course in _load_existing_courses(courses_dir):
+    for course in load_courses(courses_dir):
         saved_hash = str(course.get("sourceSha256", "")).lower().strip()
         if saved_hash and saved_hash == target:
             return str(course["slug"])
@@ -70,11 +70,12 @@ def find_near_duplicate(
     Return the matching course slug if:
       1) Normalized title matches an existing course's normalized title, OR
       2) 80% or more of chapter titles match an existing course's topic/chapter titles.
+         Needs 3 titles: one shared "Introduction" does not make two courses the same.
     """
     norm_title = normalize_text(title)
     norm_chapters = {normalize_text(ch) for ch in chapter_titles if normalize_text(ch)}
 
-    for course in _load_existing_courses(courses_dir):
+    for course in load_courses(courses_dir):
         slug = str(course["slug"])
 
         saved_title = normalize_text(str(course.get("title", "")))
@@ -87,7 +88,7 @@ def find_near_duplicate(
             for item in raw_topics
             if isinstance(item, dict) and normalize_text(str(item.get("title", "")))
         }
-        if norm_chapters and saved_chapters:
+        if len(norm_chapters) >= 3 and saved_chapters:
             overlap_ratio = len(norm_chapters & saved_chapters) / len(norm_chapters)
             if overlap_ratio >= threshold:
                 return slug

@@ -4,22 +4,27 @@ from .gemini import GeminiProvider
 from .groq import GroqProvider
 from .mock import MockProvider
 
-_builders = {
+PROVIDERS = {
     "mock": MockProvider,
     "gemini": GeminiProvider,
     "groq": GroqProvider,
 }
 
+# A real mode never falls back to the mock: made-up answers would be saved as real lessons and scores.
+# Without a key for the backup, the caller gets the normal "try again in a moment".
+_BACKUPS = {
+    "mock": MockProvider,
+    "gemini": GroqProvider,
+    "groq": GeminiProvider,
+}
 
-def get_primary() -> Provider:
-    mode = settings.provider_mode.lower()
-    if mode not in _builders:
+
+def get_primary(mode: str | None = None) -> Provider:
+    mode = (mode or settings.provider_mode).lower()
+    if mode not in PROVIDERS:
         raise ValueError(f"Unknown AI_PROVIDER_MODE: {mode}")
-    return _builders[mode]()
+    return PROVIDERS[mode]()
 
 
-def get_backup() -> Provider:
-    """Groq is the backup when Gemini was primary; otherwise mock stays self-contained."""
-    if settings.provider_mode.lower() == "gemini":
-        return GroqProvider()
-    return MockProvider()
+def get_backup(mode: str | None = None) -> Provider:
+    return _BACKUPS[(mode or settings.provider_mode).lower()]()

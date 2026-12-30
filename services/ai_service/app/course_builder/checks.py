@@ -1,10 +1,9 @@
 """Quality and safety checks for course drafts (T3-3). Warnings only; a person decides."""
 
-import json
 import re
-from pathlib import Path
 
 from ..generation.safety import _load
+from ..prompts.registry import SKILL_KEYS
 
 MAX_SUMMARY_WORDS = 120
 MAX_PROMPT_CHARS = 300
@@ -18,14 +17,6 @@ _STOPWORDS = set(
     "may more most must no not of on one only or other should so such than that the their them then "
     "there these they this those to used uses using was were what when where which who will with would you your".split()
 )
-
-
-def _skill_keys() -> set[str]:
-    seeds = Path(__file__).resolve().parents[4] / "db" / "seeds"
-    keys = {s["skillKey"] for s in json.loads((seeds / "foundation_skills.json").read_text(encoding="utf-8"))}
-    for role in (seeds / "roles").glob("*.json"):
-        keys |= {s["skill_key"] for s in json.loads(role.read_text(encoding="utf-8"))["skills"]}
-    return keys
 
 
 def _important_words(text: str) -> set[str]:
@@ -49,7 +40,7 @@ def _text_warnings(where: str, text: str) -> list[str]:
 def check_draft(draft: dict, source_text: str) -> list[str]:
     """Return readable warnings for one topic draft against its chapter text."""
     warnings = []
-    if draft.get("skillKey") not in _skill_keys():
+    if draft.get("skillKey") not in SKILL_KEYS:
         warnings.append(f"Unknown skill key: {draft.get('skillKey')!r}")
 
     summary = str(draft.get("summary") or "")

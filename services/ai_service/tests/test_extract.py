@@ -12,9 +12,11 @@ def _escape(text):
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def make_pdf(path, page_texts, bookmarks=None):
-    """Build a small real PDF with text pages and optional bookmarks."""
+def make_pdf(path, page_texts, bookmarks=None, title=None, password=None):
+    """Build a small real PDF with text pages and optional bookmarks, title and password."""
     writer = PdfWriter()
+    if title:
+        writer.add_metadata({"/Title": title})
     for text in page_texts:
         page = writer.add_blank_page(width=612, height=792)
         if text:
@@ -40,9 +42,15 @@ def make_pdf(path, page_texts, bookmarks=None):
             page[NameObject("/Resources")] = resources
     for title, page_index in (bookmarks or []):
         writer.add_outline_item(title=title, page_number=page_index)
+    if password:
+        writer.encrypt(password, algorithm="RC4-128")
     with open(path, "wb") as f:
         writer.write(f)
     return str(path)
+
+
+def _ranges(result):
+    return [(c["title"], c["start_page"], c["end_page"]) for c in result["chapters"]]
 
 
 def test_bookmarks_pdf(tmp_path):
@@ -133,3 +141,40 @@ def test_heading_regex_edge_cases(tmp_path):
         ("CHAPTER IV Signals", 3, 4),
         ("Module 2: APIs", 5, 5),
     ]
+
+
+def test_chapters_that_start_on_the_same_page_are_all_kept(tmp_path):
+    pdf = make_pdf(tmp_path / "same.pdf", [FILLER] * 4, [("One", 0), ("Two", 0), ("Three", 2)])
+    assert _ranges(extract_chapters(pdf)) == [("One", 1, 1), ("Two", 1, 2), ("Three", 3, 4)]
+
+
+def test_a_single_book_bookmark_opens_to_its_chapters(tmp_path):
+    path = tmp_path / "book.pdf"
+    make_pdf(path, [FILLER] * 4)
+    writer = PdfWriter(clone_from=str(path))
+    book = writer.add_outline_item("The SQL Book", 0)
+    writer.add_outline_item("Select", 0, parent=book)
+    writer.add_outline_item("Joins", 2, parent=book)
+    writer.write(str(path))
+    assert _ranges(extract_chapters(str(path))) == [("Select", 1, 2), ("Joins", 3, 4)]
+
+
+def test_contents_page_and_running_headers_are_not_chapters(tmp_path):
+    pdf = make_pdf(tmp_path / "r.pdf", [
+        "Contents\nChapter 1 Rows 2\nChapter 2 Joins 4\nChapter 3 Views 5",
+        f"Chapter 1 Rows\n{FILLER}", f"Chapter 1 Rows 3\n{FILLER}",
+        f"Chapter 2\nJoins\n{FILLER}", f"Chapter 3 Views\n{FILLER}",
+    ])
+    assert _ranges(extract_chapters(pdf)) == [
+        ("Front Matter", 1, 1), ("Chapter 1 Rows", 2, 3), ("Chapter 2 Joins", 4, 4), ("Chapter 3 Views", 5, 5)]
+
+
+def test_password_protected_pdf_says_so(tmp_path):
+    result = extract_chapters(make_pdf(tmp_path / "p.pdf", [FILLER], password="secret"))
+    assert result["status"] == "encrypted_pdf"
+    assert "password" in result["message"]
+
+
+def test_title_comes_from_the_pdf(tmp_path):
+    assert extract_chapters(make_pdf(tmp_path / "t.pdf", [FILLER], title=" SQL Notes "))["title"] == "SQL Notes"
+    assert extract_chapters(make_pdf(tmp_path / "n.pdf", [FILLER]))["title"] == ""

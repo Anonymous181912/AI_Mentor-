@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from ..config import settings
 from ..prompts import build_prompt
 from ..providers import get_backup, get_primary
-from ..providers.base import ProviderError
+from ..providers.base import Provider, ProviderError
 from ..schemas import GenerationRequest, GenerationResult
 from .safety import check_safety
 from .validator import validate_payload
@@ -15,14 +15,16 @@ _REJECTION_RE = re.compile(r"\nYour previous answer was rejected:.*$", re.DOTALL
 
 
 class GenerationError(Exception):
-    def __init__(self, message: str, details: list[str] | None = None):
+    def __init__(self, message: str, details: list[str] | None = None, rejected: bool = False):
         super().__init__(message)
         self.details = details or []
+        self.rejected = rejected  # the AI did answer, but no answer passed the checks
 
 
 @dataclass
 class _AttemptLog:
     failures: list[str] = field(default_factory=list)
+    rejected: bool = False
 
 
 def _with_latest_rejection(base_prompt: str, reason: str) -> str:
@@ -39,7 +41,11 @@ def _task_hint_from_prompt(prompt: str) -> str:
     return first_line
 
 
-def generate(request: GenerationRequest, budget_seconds: float | None = None) -> GenerationResult:
+def generate(
+    request: GenerationRequest,
+    budget_seconds: float | None = None,
+    providers: tuple[Provider, ...] | None = None,
+) -> GenerationResult:
     """Retry 3 times, switch to backup, then show a friendly failure (AI-07 to AI-09).
 
     Every attempt shares one time budget (NFR-03): the caller's deadline, capped at the
@@ -50,12 +56,12 @@ def generate(request: GenerationRequest, budget_seconds: float | None = None) ->
     budget = min(budget_seconds or settings.timeout_seconds, settings.timeout_seconds)
     deadline = time.monotonic() + budget
 
-    for provider in (get_primary(), get_backup()):
+    for provider in providers or (get_primary(), get_backup()):
         attempt_prompt = base_prompt
         for _ in range(settings.max_retries + 1):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise GenerationError("Try again in a moment", log.failures + ["time budget spent"])
+                raise GenerationError("Try again in a moment", log.failures + ["time budget spent"], log.rejected)
             try:
                 raw = provider.generate(attempt_prompt, request.task, timeout=remaining)
                 data = validate_payload(request.task, raw)
@@ -73,6 +79,7 @@ def generate(request: GenerationRequest, budget_seconds: float | None = None) ->
                     break
             except Exception as exc:  # noqa: BLE001 - validation/safety failures are retryable
                 log.failures.append(f"{provider.name}: {exc}")
+                log.rejected = True
                 attempt_prompt = _with_latest_rejection(base_prompt, str(exc))
 
-    raise GenerationError("Try again in a moment", log.failures)
+    raise GenerationError("Try again in a moment", log.failures, log.rejected)

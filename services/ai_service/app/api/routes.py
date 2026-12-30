@@ -31,7 +31,7 @@ def generate_content(
         )
     try:
         return generate(normalized, budget)
-    except ValidationError as exc:
+    except (ValidationError, ValueError) as exc:  # ValueError: an unknown prompt version or AI mode
         return JSONResponse(
             status_code=422,
             content={

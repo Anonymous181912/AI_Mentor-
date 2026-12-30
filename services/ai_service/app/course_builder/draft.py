@@ -1,177 +1,68 @@
-from __future__ import annotations
+"""T1-4: the optional AI step. Suggest a skill and level, draft a summary and 5 check questions."""
+from typing import Any, Callable
 
-from dataclasses import dataclass, field
-from typing import Any, Callable, Literal
-
-from ..generation.orchestrator import GenerationError, generate as orchestrate_generate
+from ..generation import GenerationError, generate
+from ..providers import get_backup, get_primary
 from ..schemas import GenerationRequest
+from .checks import check_draft
 
-ALLOWED_SKILL_KEYS: frozenset[str] = frozenset(
-    {
-        "python",
-        "sql",
-        "git",
-        "linux",
-        "docker",
-        "fastapi",
-        "flask",
-        "django",
-        "pandas",
-        "numpy",
-        "matplotlib",
-        "scikit_learn",
-        "machine_learning",
-        "deep_learning",
-        "nlp",
-        "llm",
-        "rag",
-        "prompt_engineering",
-        "data_structures",
-        "algorithms",
-        "system_design",
-        "rest_api",
-        "testing",
-        "pytest",
-        "ci_cd",
-        "security",
-        "databases",
-        "postgresql",
-        "mongodb",
-        "redis",
-        "cloud",
-        "aws",
-        "networking",
-        "observability",
-        "debugging",
-        "documentation",
-    }
-)
+MAX_WORDS = 3000
+MAX_CHARS = 20_000  # the limit of GenerationRequest.chapter_text
+MATCH_WORDS = 500  # enough to name the skill; keeps free-tier token limits for the draft
 
 
-@dataclass
-class DraftResult:
-    chapter_title: str
-    mode: str
-    chunks: list[dict[str, Any]] = field(default_factory=list)
-    needs_human_review: bool = False
-    review_reasons: list[str] = field(default_factory=list)
-    provider: str | None = None
-
-
-def split_chapter_words(text: str, max_words: int = 3000) -> list[str]:
-    words = text.split()
-    if not words:
-        return []
-    return [" ".join(words[i : i + max_words]) for i in range(0, len(words), max_words)]
-
-
-def filter_skill_keys(
-    skill_keys: list[str], allowed_keys: frozenset[str] = ALLOWED_SKILL_KEYS
-) -> tuple[list[str], list[str]]:
-    accepted: list[str] = []
-    rejected: list[str] = []
-    for key in skill_keys:
-        normalized = key.strip().lower()
-        if normalized in allowed_keys:
-            if normalized not in accepted:
-                accepted.append(normalized)
-        else:
-            rejected.append(key)
-    return accepted, rejected
+def split_chapter_words(text: str, max_words: int = MAX_WORDS, max_chars: int = MAX_CHARS) -> list[str]:
+    """Split on words so that every part fits one AI call."""
+    parts, current, size = [], [], 0
+    for word in text.split():
+        word = word[:max_chars]
+        if current and (len(current) == max_words or size + len(word) > max_chars):
+            parts.append(" ".join(current))
+            current, size = [], 0
+        current.append(word)
+        size += len(word) + 1
+    if current:
+        parts.append(" ".join(current))
+    return parts
 
 
 def draft_chapter(
-    *,
-    chapter_title: str,
+    topic: dict[str, Any],
     chapter_text: str,
-    ai_mode: str = "manual",
-    skill_keys: list[str] | None = None,
-    prompt_version: str = "v1",
-    level: Literal[0, 1, 2, 3] = 1,
-    max_words: int = 3000,
-    allowed_keys: frozenset[str] = ALLOWED_SKILL_KEYS,
-    generate_fn: Callable[[GenerationRequest], Any] = orchestrate_generate,
-    quality_check_fn: Callable[[dict[str, Any]], tuple[bool, list[str]]] | None = None,
-) -> DraftResult:
-    mode = ai_mode.strip().lower()
-    accepted_skills, rejected_skills = filter_skill_keys(skill_keys or [], allowed_keys)
-    review_reasons: list[str] = []
-    if rejected_skills:
-        review_reasons.append(f"Disallowed skill keys: {', '.join(rejected_skills)}")
+    ai_mode: str,
+    generate_fn: Callable[..., Any] = generate,
+) -> dict[str, Any]:
+    """Fill the empty boxes of a new topic from its chapter text. Manual mode leaves them for a person.
 
-    chunks = split_chapter_words(chapter_text, max_words=max_words)
-    if mode == "manual":
-        return DraftResult(
-            chapter_title=chapter_title,
-            mode="manual",
-            chunks=[
-                {
-                    "index": idx,
-                    "text": chunk,
-                    "skills": accepted_skills,
-                    "draft": None,
-                    "status": "manual_pending",
-                }
-                for idx, chunk in enumerate(chunks)
-            ],
-            needs_human_review=bool(review_reasons),
-            review_reasons=review_reasons,
-            provider="manual",
-        )
+    Raises GenerationError when the AI is down, so the run can stop and continue later. When the
+    AI answers but the answer is rejected, the topic is returned with a warning instead.
+    """
+    if ai_mode == "manual":
+        return topic
+    parts = split_chapter_words(chapter_text)
+    if not parts:
+        return {**topic, "warnings": ["This chapter has no text to draft from"]}
 
-    draft_chunks: list[dict[str, Any]] = []
-    providers_used: list[str] = []
-    primary_skill = accepted_skills[0] if accepted_skills else "python"
+    providers = (get_primary(ai_mode), get_backup(ai_mode))
 
-    for idx, chunk in enumerate(chunks):
-        req = GenerationRequest(
-            task="lesson",
-            skillKey=primary_skill,
-            level=level,
-            prompt_version=prompt_version,
-        )
-        try:
-            res = generate_fn(req)
-        except GenerationError as exc:
-            review_reasons.append(f"Chunk {idx} generation failed: {exc}")
-            draft_chunks.append(
-                {
-                    "index": idx,
-                    "text": chunk,
-                    "skills": accepted_skills,
-                    "status": "failed",
-                }
-            )
-            continue
+    def ask(task: str, text: str) -> dict:
+        return generate_fn(GenerationRequest(task=task, chapterText=text), providers=providers).data
 
-        data = res.data if isinstance(res.data, dict) else {"content": res.data}
-        if getattr(res, "provider", None):
-            providers_used.append(res.provider)
+    try:
+        match = ask("topic_match", split_chapter_words(parts[0], MATCH_WORDS)[0])
+        drafts = [ask("course_draft", part) for part in parts]
+    except GenerationError as exc:
+        if not exc.rejected:
+            raise
+        return {**topic, "warnings": [f"No AI draft, please fill this in by hand: {exc.details[-1]}"]}
 
-        chunk_reasons: list[str] = []
-        if quality_check_fn is not None:
-            ok, issues = quality_check_fn(data)
-            if not ok:
-                chunk_reasons.extend(issues or ["Quality check failed"])
-
-        if chunk_reasons:
-            review_reasons.extend(chunk_reasons)
-
-        draft_chunks.append(
-            {
-                "index": idx,
-                "text": chunk,
-                "skills": accepted_skills,
-                "draft": data,
-                "status": "needs_review" if chunk_reasons else "drafted",
-            }
-        )
-
-    return DraftResult(
-        chapter_title=chapter_title,
-        mode=mode,
-        chunks=draft_chunks,
-        needs_human_review=bool(review_reasons),
-        review_reasons=review_reasons,
-        provider=providers_used[-1] if providers_used else mode,
-    )
+    # One question from each part in turn, so a long chapter is covered from start to end.
+    questions = [q for group in zip(*(d["questions"] for d in drafts)) for q in group][:5]
+    drafted = {
+        **topic,
+        "skillKey": match["skill_key"],
+        "level": match["level"],
+        "summary": " ".join(d["summary"].strip() for d in drafts),
+        "questions": questions,
+    }
+    return {**drafted, "warnings": check_draft(drafted, chapter_text)}

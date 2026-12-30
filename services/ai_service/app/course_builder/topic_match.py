@@ -8,24 +8,29 @@ Similarity >= threshold (default 0.85) means reuse the existing topic
 instead of creating a duplicate.
 """
 
-import re
 from difflib import SequenceMatcher
+
+from .fingerprint import load_courses, normalize_text
 
 DEFAULT_THRESHOLD = 0.85
 
 
-def _normalise(name):
-    """Lowercase, drop punctuation, collapse extra spaces."""
-    cleaned = re.sub(r"[^\w\s]", "", str(name).lower())
-    return re.sub(r"\s+", " ", cleaned).strip()
+def load_topic_bank(courses_dir):
+    """The master topic bank: {title: topic} from every approved course file."""
+    return {
+        topic["title"]: topic
+        for course in load_courses(courses_dir)
+        if course.get("status") == "approved"
+        for topic in course.get("topics", [])
+    }
 
 
 def match_topics(chapters, topic_bank, threshold=DEFAULT_THRESHOLD):
     """Enrich each chapter with its best topic-bank match."""
-    bank = [(name, _normalise(name)) for name in (topic_bank or []) if str(name).strip()]
+    bank = [(name, normalize_text(name)) for name in (topic_bank or []) if str(name).strip()]
     results = []
     for chapter in chapters:
-        title_norm = _normalise(chapter.get("title", ""))
+        title_norm = normalize_text(chapter.get("title", ""))
         best_name, best_score = None, 0.0
         for name, name_norm in bank:
             score = SequenceMatcher(None, title_norm, name_norm).ratio()
